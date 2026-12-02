@@ -458,73 +458,166 @@ string.editDistance = function(s2)
 	return nextCost
 end function
 
-// string.fill: substitute values from argMap into
-// this string at places identified by {key}.
+// string.fill: substitute values from args (a map or list) into
+// this string at places identified by {key}.  Use {{ and }} for a
+// literal { or }.  A {key} not found in args is left as it is.
 // (See string.match for the inverse operation.)
 string.fill = function(args)
-	"Return this string with each {key} replaced by the corresponding value in args."
+	"Return this string with each {key} replaced by the corresponding value in args, and {{ and }} by { and }."
 	s = self
-	for idx in args.indexes
-		key = "{" + idx + "}"
-		value = @args[idx]
-		if @value isa string or s.indexOf(key) != null then
-			s = s.replace(key, value)
+	result = []
+	i = 0
+	while i < s.len
+		// copy everything up to the next brace
+		j = s.indexOf("{", i-1)
+		k = s.indexOf("}", i-1)
+		if j == null or (k != null and k < j) then j = k
+		if j == null then
+			result.push s[i:]
+			break
 		end if
-	end for
-	return s
+		if j > i then result.push s[i:j]
+		i = j
+		c = s[i]
+		if s[i+1:i+2] == c then		// {{ or }}
+			result.push c
+			i += 2
+			continue
+		end if
+		close = null
+		if c == "{" then close = s.indexOf("}", i)
+		if close != null then
+			key = s[i+1:close]
+			found = false
+			if args isa map and args.hasIndex(key) then
+				value = @args[key]
+				found = true
+			else if key != "" and str(val(key)) == key and args.hasIndex(val(key)) then
+				value = @args[val(key)]
+				found = true
+			end if
+			if found then
+				result.push str(@value)
+				i = close + 1
+				continue
+			end if
+		end if
+		result.push c
+		i += 1
+	end while
+	return result.join("")
 end function
 
 // string.match: takes a pattern string that may
 // contain fields to fill in, identified by {key}.  If
-// the this string can be matched to that pattern, then
+// this string can be matched to that pattern, then
 // it returns a map with the key-value pairs filled in
 // with the corresponding parts of this string.  If it
 // can't match, then returns null.
+//
+// A field matches any run of characters (possibly none).
+// If the same key appears more than once, each must match
+// the same (non-empty) text; so "{w} {w}" finds a doubled
+// word.  An unnamed field, {}, has the key "" in the result.
+// Use {{ and }} for a literal { or }.
+//
+// The pattern may match anywhere in this string, unless
+// anchorStart (it must match at the start) or anchorEnd
+// (it must match at the end) is true.  The leftmost match
+// is found; a field at the start of the pattern starts as
+// early as it can, a field at the end of the pattern runs
+// to the end of the string, and other fields match as
+// little as they can.  So "{name}.{ext}" applied to
+// "a.b.c" gives name "a" and ext "b.c".
 // (See string.fill for the inverse operation.)
-string.match = function(pattern)
+string.match = function(pattern, anchorStart=false, anchorEnd=false)
 	"Match this string to a pattern containing {key} fields; return a map of values, or null."
-	// Start by splitting this pattern into literal and field parts.
+	// Split the pattern into parts: literal text (strings), and
+	// fields (lists containing the key).
 	parts = []
-	p = 0
-	while p < pattern.len
-		// find the end of a literal part
-		nextp = pattern.indexOf("{", p-1)
-		if nextp == null then
-			parts.push pattern[p:]
-			break
+	lit = ""
+	i = 0
+	while i < pattern.len
+		c = pattern[i]
+		close = null
+		if c == "{" then close = pattern.indexOf("}", i)
+		if (c == "{" or c == "}") and pattern[i+1:i+2] == c then
+			lit += c
+			i += 2
+		else if close != null then
+			if lit != "" then parts.push lit
+			lit = ""
+			parts.push [pattern[i+1:close]]
+			i = close + 1
+		else
+			lit += c
+			i += 1
 		end if
-		if nextp > p then parts.push pattern[p:nextp]
-		p = nextp
-		// find the end of a field part
-		nextp = pattern.indexOf("}", p)
-		if p == null then
-			parts[-1] = parts[-1] + pattern[p:]
-			break
-		end if
-		parts.push pattern[p:nextp+1]
-		p = nextp + 1
 	end while
-	// Now, find each literal parts in this string,
-	// and fill in the variable parts (fields) in between.
-	result = {}
-	p = 0
-	lastStartPos = 0
-	for i in parts.indexes
-		part = parts[i]
-		if part[0] == "{" and part[-1] == "}" then
-			lastStartPos = p
-			if i == parts.len-1 then result[part[1:-1]] = self[p:]
-			continue
+	if lit != "" then parts.push lit
+	// Note which keys are used more than once.
+	count = {}
+	for part in parts
+		if part isa list and part[0] != "" then
+			if count.hasIndex(part[0]) then count[part[0]] += 1 else count[part[0]] = 1
 		end if
-		p = self.indexOf(part, p-1)
-		if p == null then return null  // literal part not found
-		if i > 0 then
-			result[parts[i-1][1:-1]] = self[lastStartPos:p]
-		end if
-		lastStartPos = p
-		p = p + part.len
 	end for
-	return result
+
+	s = self
+	// Try to match parts[i:] at position pos, filling in result;
+	// return whether it matched.
+	tryFrom = function(i, pos, result)
+		if i == parts.len then return not anchorEnd or pos == s.len
+		part = parts[i]
+		if part isa string then
+			if s[pos:pos + part.len] != part then return false
+			return tryFrom(i + 1, pos + part.len, result)
+		end if
+		key = part[0]
+		if key != "" and result.hasIndex(key) then
+			// a repeated key must match the same text as before
+			value = result[key]
+			if s[pos:pos + value.len] != value then return false
+			return tryFrom(i + 1, pos + value.len, result)
+		end if
+		if i == parts.len - 1 then
+			// a field at the end takes the rest of the string
+			result[key] = s[pos:]
+			return true
+		end if
+		// otherwise, try the shortest text first
+		nextLit = null
+		if parts[i+1] isa string then nextLit = parts[i+1]
+		endPos = pos
+		if count.hasIndex(key) and count[key] > 1 then endPos += 1
+		while endPos <= s.len
+			if nextLit != null then
+				// skip ahead to where the next literal could match
+				endPos = s.indexOf(nextLit, endPos - 1)
+				if endPos == null then break
+			end if
+			result[key] = s[pos:endPos]
+			if tryFrom(i + 1, endPos, result) then return true
+			endPos += 1
+		end while
+		if key != "" then result.remove key
+		return false
+	end function
+
+	lastStart = s.len
+	if anchorStart then lastStart = 0
+	pos = 0
+	while pos <= lastStart
+		if parts and parts[0] isa string then
+			// skip ahead to where the first literal could match
+			pos = s.indexOf(parts[0], pos - 1)
+			if pos == null or pos > lastStart then return null
+		end if
+		result = {}
+		if tryFrom(0, pos, result) then return result
+		pos += 1
+	end while
+	return null
 end function
 
 runUnitTests = function
@@ -660,6 +753,10 @@ runUnitTests = function
 	assertEqual "{greeting} {place}!".fill(m), "Hello world!"
 	assertEqual "{greeting} {extra}!".fill(m), "Hello {extra}!"
 	assertEqual "a {1} and a {2}".fill(["zero", "one", "two"]), "a one and a two"
+	assertEqual "{{greeting}} {greeting}".fill(m), "{greeting} Hello"
+	assertEqual "}} } { {x".fill(m), "} } { {x"
+	assertEqual "{n} + {n}".fill({"n":42}), "42 + 42"
+	assertEqual "{a}{b}".fill({"a":"{b}", "b":"x"}), "{b}x"
 	
 	testing = "match"
 	pat = "Give {who} a {what}"
@@ -671,6 +768,25 @@ runUnitTests = function
 	assertEqual m, {"verb":"Jump", "noun":"shark"}
 	m = "Batten down the hatches!".match(pat)
 	assertEqual m, {"verb":"Batten down", "noun":"hatches"}
+	assertEqual "xfoo1.txt.bak".match("foo{x}.txt"), {"x":"1"}
+	assertEqual "a.b.c".match("{name}.{ext}"), {"name":"a", "ext":"b.c"}
+	assertEqual "<b>x</b><b>y</b>".match("<b>{t}</b>"), {"t":"x"}
+	assertEqual "abc".match("{a}{b}"), {"a":"", "b":"abc"}
+	assertEqual "a=1".match("{}={v}"), {"":"a", "v":"1"}
+	assertEqual "x=".match("{k}={v}"), {"k":"x", "v":""}
+	assertEqual "abc".match(""), {}
+	assertEqual "a{b".match("a{b"), {}
+	assertEqual "f{x} = 1".match("f{{x}} = {v}"), {"v":"1"}
+	assertEqual "say the the end".match("{w} {w}"), {"w":"the"}
+	assertEqual "a b c".match("{w} {w}"), null
+	assertEqual "x-y-x".match("{a}-{b}-{a}"), {"a":"x", "b":"y"}
+	assertEqual "abab".match("{w}{w}"), {"w":"ab"}
+	assertEqual "xfoo.txt".match("foo{x}", true), null
+	assertEqual "foo.txt".match("foo{x}", true), {"x":".txt"}
+	assertEqual "foo.txt.bak".match("{x}.txt", false, true), null
+	assertEqual "a.txt.txt".match("{x}.txt", false, true), {"x":"a.txt"}
+	assertEqual "abc".match("b", true, true), null
+	assertEqual "".match("", true, true), {}
 	
 	if errorCount == 0 then
 		print "All tests passed.  Yay!"
