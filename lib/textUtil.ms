@@ -658,7 +658,6 @@ FileDialog.stopPreview = function
 		self.playingSound = null
 	end if	
 	if self.origDisp0 then
-		intrinsics.print "Installing: " + self.origDisp0
 		self.origDisp0.install 0
 		if self.origDisp0.mode == 0 then display(0).mode = 0 // (work-around for MM1.x)
 		self.origDisp0 = null
