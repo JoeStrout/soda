@@ -22,8 +22,11 @@ The launcher looks for a `raylib-miniscript` symlink in this directory pointing
 directly at the host executable. To make it yourself:
 
 ```
-ln -s /path/to/raylib-miniscript/build/raylib-miniscript raylib-miniscript
+ln -s /path/to/raylib-miniscript/build/mac-arm64/raylib-miniscript raylib-miniscript
 ```
+
+(raylib-miniscript builds into `build/<os>-<arch>/`: `mac-arm64`,
+`linux-x86_64`, `windows-x86_64`, and so on.  Use the one for your machine.)
 
 The symlink is gitignored, since the right target differs per machine.
 
@@ -34,7 +37,8 @@ exists for your platform. Clone
 [raylib-miniscript](https://github.com/JoeStrout/raylib-miniscript) next to
 this repo and follow its README — it needs a `MiniScript2` symlink, the raylib
 submodule, and a transpile step, then `scripts/build-desktop.sh`. Once
-`build/raylib-miniscript` exists, `./soda` will offer to link it for you.
+`build/<os>-<arch>/raylib-miniscript` exists for your machine, `./soda` will
+offer to link it for you.
 
 ## Why `lib/` sits next to your game
 

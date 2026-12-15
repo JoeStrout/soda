@@ -19,8 +19,8 @@ SODA_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOST_LINK="$SODA_DIR/raylib-miniscript"
 
 # Sibling checkout we expect on a developer's machine, per BUILDING.md.
+# (SIBLING_HOST is set below, once host_platform is defined.)
 SIBLING_REPO="$SODA_DIR/../raylib-miniscript"
-SIBLING_HOST="$SIBLING_REPO/build/raylib-miniscript"
 
 #--------------------------------------------------------------------------------
 # Host setup (used only when the symlink is missing or broken)
@@ -38,22 +38,27 @@ link_host() {
 	echo "Linked $HOST_LINK -> $target"
 }
 
-# Report the platform we would download a host build for.
+# Report this system as raylib-miniscript names its builds: <os>-<arch>,
+# e.g. mac-arm64, linux-x86_64, windows-x86_64.  Its build-desktop.sh puts
+# this machine's host in build/<os>-<arch>/.
 host_platform() {
 	local os arch
 	case "$(uname -s)" in
-		Darwin) os="macos" ;;
+		Darwin) os="mac" ;;
 		Linux)  os="linux" ;;
 		MINGW*|MSYS*|CYGWIN*) os="windows" ;;
 		*) os="unknown" ;;
 	esac
 	case "$(uname -m)" in
-		x86_64|amd64) arch="x64" ;;
+		x86_64|amd64) arch="x86_64" ;;
 		arm64|aarch64) arch="arm64" ;;
 		*) arch="unknown" ;;
 	esac
 	echo "$os-$arch"
 }
+
+SIBLING_HOST="$SIBLING_REPO/build/$(host_platform)/raylib-miniscript"
+case "$(host_platform)" in windows-*) SIBLING_HOST="$SIBLING_HOST.exe" ;; esac
 
 # TODO: fetch a prebuilt host from the raylib-miniscript releases page and
 # link it.  Until that exists, explain and fail.

@@ -145,76 +145,99 @@ codeForName = function(keyName)
 	return _nameToRaylib[keyName]
 end function
 
-// How many gamepad slots to scan when a caller doesn't name a specific one.
-_maxGamepads = 4
+// Joysticks and gamepads are read raw, through the joystick module: button N
+// and axis N are whatever the device reports as such, with no remapping to an
+// Xbox-style layout.  This works for any device, mapped or not, and matches
+// Mini Micro.  Soda numbers joysticks from 1 (as in "joystick 1 button 0"),
+// while the joystick module numbers them from 0.
 
-// Soda joystick button numbers (as used in "joystick button N") mapped to the
-// Raylib constant for the same physical button.  Soda inherits SDL's numbering,
-// where 0-3 are the face buttons A, B, X, Y; Raylib instead names its buttons by
-// position, so this table is not the identity.  Numbers SDL defines but Raylib
-// has no equivalent for (the paddles and touchpad) are simply absent.
-_joyButtonToRaylib = {}
-_joyButtonToRaylib[0] = raylib.GAMEPAD_BUTTON_RIGHT_FACE_DOWN	// A
-_joyButtonToRaylib[1] = raylib.GAMEPAD_BUTTON_RIGHT_FACE_RIGHT	// B
-_joyButtonToRaylib[2] = raylib.GAMEPAD_BUTTON_RIGHT_FACE_LEFT	// X
-_joyButtonToRaylib[3] = raylib.GAMEPAD_BUTTON_RIGHT_FACE_UP		// Y
-_joyButtonToRaylib[4] = raylib.GAMEPAD_BUTTON_MIDDLE_LEFT		// Back
-_joyButtonToRaylib[5] = raylib.GAMEPAD_BUTTON_MIDDLE			// Guide
-_joyButtonToRaylib[6] = raylib.GAMEPAD_BUTTON_MIDDLE_RIGHT		// Start
-_joyButtonToRaylib[7] = raylib.GAMEPAD_BUTTON_LEFT_THUMB		// left stick
-_joyButtonToRaylib[8] = raylib.GAMEPAD_BUTTON_RIGHT_THUMB		// right stick
-_joyButtonToRaylib[9] = raylib.GAMEPAD_BUTTON_LEFT_TRIGGER_1	// left shoulder
-_joyButtonToRaylib[10] = raylib.GAMEPAD_BUTTON_RIGHT_TRIGGER_1	// right shoulder
-_joyButtonToRaylib[11] = raylib.GAMEPAD_BUTTON_LEFT_FACE_UP		// D-pad up
-_joyButtonToRaylib[12] = raylib.GAMEPAD_BUTTON_LEFT_FACE_DOWN	// D-pad down
-_joyButtonToRaylib[13] = raylib.GAMEPAD_BUTTON_LEFT_FACE_LEFT	// D-pad left
-_joyButtonToRaylib[14] = raylib.GAMEPAD_BUTTON_LEFT_FACE_RIGHT	// D-pad right
-freeze _joyButtonToRaylib
+// Analog sticks rarely rest at exactly zero, so "Horizontal" and "Vertical"
+// ignore small deflections.  (Raw "JoyAxisN" readings are not dead-zoned.)
+axisDeadZone = 0.19
 
-// Analog sticks rarely rest at exactly zero, so ignore small deflections.
-axisDeadZone = 0.1
+// Raw axes are reported exactly as the device gives them, so a Y axis (stick
+// or D-pad) is usually +1 for down.  Which axes are Y axes varies by device,
+// so only "Vertical" flips its reading, to make +1 up like the arrow keys.
 
-// Read one axis of one gamepad, in Soda's convention: +1 is right or up.
-// The D-pad stands in for the left stick, so it works as a digital stick.
-// A gamepad that isn't connected, or an axis it doesn't have, reads 0.
-_gamepadAxis = function(gamepadNum, axisNum)
-	"Return the value of one gamepad axis: sticks -1 to 1 (+1 right or up), triggers 0 to 1."
-	if not raylib.IsGamepadAvailable(gamepadNum) then return 0
-	if axisNum == raylib.GAMEPAD_AXIS_LEFT_X then
-		right = raylib.IsGamepadButtonDown(gamepadNum, raylib.GAMEPAD_BUTTON_LEFT_FACE_RIGHT)
-		left = raylib.IsGamepadButtonDown(gamepadNum, raylib.GAMEPAD_BUTTON_LEFT_FACE_LEFT)
-		if right or left then return right - left
-	else if axisNum == raylib.GAMEPAD_AXIS_LEFT_Y then
-		up = raylib.IsGamepadButtonDown(gamepadNum, raylib.GAMEPAD_BUTTON_LEFT_FACE_UP)
-		down = raylib.IsGamepadButtonDown(gamepadNum, raylib.GAMEPAD_BUTTON_LEFT_FACE_DOWN)
-		if up or down then return up - down
-	end if
-	value = raylib.GetGamepadAxisMovement(gamepadNum, axisNum)
-	// Raylib reports triggers from -1 (released) to 1 (fully pressed), so a
-	// trigger at rest would read -1.  Remap them to 0-1, as SDL (whose button
-	// numbering we follow) and Unity's newer Input System do.
-	if axisNum == raylib.GAMEPAD_AXIS_LEFT_TRIGGER or axisNum == raylib.GAMEPAD_AXIS_RIGHT_TRIGGER then
-		value = (value + 1) / 2
-	end if
-	if abs(value) < axisDeadZone then return 0
-	// Raylib reports both stick Y axes positive-down; Soda wants positive-up,
-	// to agree with the D-pad above and with the arrow keys.
-	if axisNum == raylib.GAMEPAD_AXIS_LEFT_Y or axisNum == raylib.GAMEPAD_AXIS_RIGHT_Y then
-		return -value
-	end if
-	return value
-end function
-
-// Read the given axis on whichever connected gamepad is pushed hardest.
-_anyGamepadAxis = function(axisNum)
-	"Return the value of the given axis on whichever gamepad is pushed hardest."
+// Read the given axis on whichever connected joystick is pushed hardest.
+_anyJoyAxis = function(axisNum)
+	"Return the value of the given axis on whichever joystick is pushed hardest."
 	result = 0
-	for i in range(0, _maxGamepads - 1, 1)
-		if not raylib.IsGamepadAvailable(i) then continue
-		value = _gamepadAxis(i, axisNum)
+	for i in range(0, 7)
+		if not joystick.isPresent(i) then continue
+		value = joystick.axis(i, axisNum)
 		if abs(value) > abs(result) then result = value
 	end for
 	return result
+end function
+
+// "Horizontal" and "Vertical" need each joystick's main directional input,
+// but which raw axes those are varies by device and platform (Firefox and
+// desktop, for example, can number the same pad's axes differently).  So we
+// watch each joystick and remember which axes have ever been pushed past the
+// dead zone ("live" axes; a resting axis jitters slightly, so exact zero is
+// too strict).  An X/Y pair is always two adjacent axes, but not at any
+// particular parity (Firefox reports one pad's D-pad as axes 3 and 4), so
+// the lowest pair of adjacent live axes is taken as horizontal and vertical.
+// Until such a pair is seen, the lowest live axis is taken as horizontal
+// (we can't tell whether it is X or Y) and vertical reads 0; until anything
+// is pushed, both read 0.  Once the player starts using the device, this
+// quickly settles on its lowest live pair.
+// One list of live axis indexes (ascending) per joystick slot:
+_liveAxes = []
+for i in range(0, 7)
+	_liveAxes.push []
+end for
+
+// Update and return the live axes of joystick i (0-based), or null if it is
+// not connected.  A disconnected joystick's history is forgotten, so the
+// next device in that slot starts fresh.
+_updateLiveAxes = function(i)
+	if not joystick.isPresent(i) then
+		if _liveAxes[i] then _liveAxes[i] = []
+		return null
+	end if
+	live = _liveAxes[i]
+	n = joystick.axisCount(i)
+	if n == 0 then return live
+	for a in range(0, n - 1)
+		if live.indexOf(a) != null then continue
+		if abs(joystick.axis(i, a)) < axisDeadZone then continue
+		live.push a
+		live.sort
+	end for
+	return live
+end function
+
+// Return the main [horizontal, vertical] axis indexes for a list of live
+// axes (see above); either may be null if not yet known.
+_mainAxisPair = function(live)
+	if not live then return [null, null]
+	for a in live
+		if live.indexOf(a + 1) != null then return [a, a + 1]
+	end for
+	return [live[0], null]
+end function
+
+// Read the main horizontal (which=0) or vertical (which=1) axis, raw, on
+// whichever joystick is pushed hardest.
+_mainJoyAxis = function(which)
+	result = 0
+	for i in range(0, 7)
+		live = _updateLiveAxes(i)
+		if live == null then continue
+		axisNum = _mainAxisPair(live)[which]
+		if axisNum == null then continue
+		value = joystick.axis(i, axisNum)
+		if abs(value) > abs(result) then result = value
+	end for
+	return result
+end function
+
+// Apply the dead zone to an axis reading.
+_deadZoned = function(value)
+	if abs(value) < axisDeadZone then return 0
+	return value
 end function
 
 pressed = function(keyName)
@@ -225,21 +248,19 @@ pressed = function(keyName)
 		return raylib.IsMouseButtonDown(btnNum)
 	end if
 	if keyName[:9] == "joystick " then
-		// Two forms: "joystick button N" checks every connected gamepad,
-		// while "joystick K button N" checks gamepad K only (1-based).
+		// Two forms: "joystick button N" checks every connected joystick,
+		// while "joystick K button N" checks joystick K only (1-based).
 		words = keyName.split(" ")
 		buttonNum = val(words[-1])
-		if not _joyButtonToRaylib.hasIndex(buttonNum) then return false
-		rlButton = _joyButtonToRaylib[buttonNum]
 		if words[1] == "button" then
-			for i in range(0, _maxGamepads - 1, 1)
-				if raylib.IsGamepadButtonDown(i, rlButton) then return true
+			for i in range(0, 7)
+				if joystick.buttonDown(i, buttonNum) then return true
 			end for
 			return false
 		end if
 		joyNum = val(words[1]) - 1
 		if joyNum < 0 then return false
-		return raylib.IsGamepadButtonDown(joyNum, rlButton)
+		return joystick.buttonDown(joyNum, buttonNum)
 	end if
 	if not _nameToRaylib.hasIndex(keyName) then
 		print "Invalid key name in key.pressed: " + keyName
@@ -281,10 +302,13 @@ clear = function
 end function
 
 // Axis names:
-//	"Horizontal"	arrow keys, A/D, or any gamepad's left stick/D-pad; +1 is right
-//	"Vertical"		arrow keys, W/S, or any gamepad's left stick/D-pad; +1 is up
-//	"JoyAxisN"		axis N (1-based) of whichever gamepad is pushed hardest
-//	"JoyKAxisN"		axis N (1-based) of gamepad K (1-based)
+//	"Horizontal"	arrow keys, A/D, or the main X axis of any joystick; +1 is right
+//	"Vertical"		arrow keys, W/S, or the main Y axis of any joystick; +1 is up
+//					(the lowest adjacent pair seen in use; see _liveAxes above.
+//					The Y axis is flipped, as joysticks report +1 down)
+//	"JoyAxisN"		raw axis N (1-based) of whichever joystick is pushed hardest
+//	"JoyKAxisN"		raw axis N (1-based) of joystick K (1-based)
+//					(raw means unflipped: a Y axis is usually +1 down)
 //	"Mouse X"		mouse movement since the last frame, in pixels; positive is right
 //	"Mouse Y"		mouse movement since the last frame, in pixels; positive is up
 //					(these work whether or not the mouse is locked)
@@ -301,24 +325,24 @@ axis = function(axisName="Horizontal", smoothed=1)
 		// Check arrow keys, then WASD, then all gamepads.
 		if pressed("left") or pressed("a") then return -1
 		if pressed("right") or pressed("d") then return 1
-		return _anyGamepadAxis(raylib.GAMEPAD_AXIS_LEFT_X)
+		return _deadZoned(_mainJoyAxis(0))
 	end if
 	if axisName == "Vertical" then
 		if pressed("down") or pressed("s") then return -1
 		if pressed("up") or pressed("w") then return 1
-		return _anyGamepadAxis(raylib.GAMEPAD_AXIS_LEFT_Y)
+		return -_deadZoned(_mainJoyAxis(1))
 	end if
 	if axisName[:7] == "JoyAxis" then
 		axisNum = val(axisName[7:]) - 1
-		if axisNum < 0 or axisNum > 5 then return 0
-		return _anyGamepadAxis(axisNum)
+		if axisNum < 0 then return 0
+		return _anyJoyAxis(axisNum)
 	end if
 	if axisName[:3] == "Joy" and axisName.indexOf("Axis") != null then
 		p = axisName.indexOf("Axis")
 		joyNum = val(axisName[3:p]) - 1
 		axisNum = val(axisName[p+4:]) - 1
-		if joyNum < 0 or axisNum < 0 or axisNum > 5 then return 0
-		return _gamepadAxis(joyNum, axisNum)
+		if joyNum < 0 or axisNum < 0 then return 0
+		return joystick.axis(joyNum, axisNum)
 	end if
 	if axisName[:5] == "Tilt " then return 0		
 	print "key.axis: unsupported axis name " + axisName

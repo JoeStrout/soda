@@ -112,3 +112,64 @@ lerp = function(c1, c2, t=0.5)
 	"Return a color interpolated between c1 and c2 by t (0-1)."
 	return fromList(raylib.ColorLerp(c1, c2, t))
 end function
+
+// HSV, with every channel 0-255 (hue included), as in Mini Micro 1.  These
+// follow Unity's Color.HSVToRGB and RGBToHSV, branch for branch, so results
+// match Mini Micro 1 exactly.
+hsv = function(h, s, v, a=255)
+	"Return a color string from hue, saturation, value, and alpha (all 0-255)."
+	h = (h / 255) * 6
+	h = h - floor(h / 6) * 6
+	s = s / 255; v = v / 255
+	i = floor(h); f = h - i
+	p = v * (1 - s); q = v * (1 - s * f); t = v * (1 - s * (1 - f))
+	if i == 0 then
+		c = [v, t, p]
+	else if i == 1 then
+		c = [q, v, p]
+	else if i == 2 then
+		c = [p, v, t]
+	else if i == 3 then
+		c = [p, q, v]
+	else if i == 4 then
+		c = [t, p, v]
+	else
+		c = [v, p, q]
+	end if
+	return rgba(round(c[0] * 255), round(c[1] * 255), round(c[2] * 255), round(a))
+end function
+
+toListHSV = function(c)
+	"Convert a color string to an [h, s, v, a] list (all 0-255)."
+	rgbaList = toList(c)
+	r = rgbaList[0] / 255; g = rgbaList[1] / 255; b = rgbaList[2] / 255
+	if b > g and b > r then
+		offset = 4; dom = b; c1 = r; c2 = g
+	else if g > r then
+		offset = 2; dom = g; c1 = b; c2 = r
+	else
+		offset = 0; dom = r; c1 = g; c2 = b
+	end if
+	h = 0; s = 0
+	if dom != 0 then
+		small = c1
+		if c2 < small then small = c2
+		diff = dom - small
+		if diff != 0 then
+			s = diff / dom
+			h = offset + (c1 - c2) / diff
+		else
+			h = offset + (c1 - c2)
+		end if
+		h = h / 6
+		if h < 0 then h = h + 1
+	end if
+	return [round(h * 255), round(s * 255), round(dom * 255), rgbaList[3]]
+end function
+
+fromListHSV = function(hsvaList)
+	"Convert an [h, s, v] or [h, s, v, a] list (all 0-255) to a color string."
+	a = 255
+	if hsvaList.len > 3 then a = hsvaList[3]
+	return hsv(hsvaList[0], hsvaList[1], hsvaList[2], a)
+end function
