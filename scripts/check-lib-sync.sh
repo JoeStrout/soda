@@ -3,12 +3,15 @@
 # check-lib-sync.sh — find library modules that exist in more than one of our
 # lib directories, and report any whose contents differ.
 #
-# The canonical copy lives in minimicro-sysdisk; soda and raylib-miniscript
-# carry copies of some subset.  For each file name found in two or more of the
-# directories, this compares the copies.  It first lists the files that are in
-# sync, then, for each file whose copies differ, lists each copy with its
-# modification time (marking the newest) and prints a bbdiff command for
-# comparing it against the canonical copy.
+# The canonical copy lives in minimicro-sysdisk; soda, raylib-miniscript, and
+# miniscript2 carry copies of some subset.  (Copies that are different on
+# purpose are listed in EXCLUDE, below, and ignored.)
+#
+# For each file name found in two or more of the directories, this compares the
+# copies.  It first lists the files that are in sync, then, for each file whose
+# copies differ, lists each copy with its modification time (marking the
+# newest) and prints a bbdiff command for comparing it against the canonical
+# copy.
 #
 # Usage: check-lib-sync.sh [-i]
 #
@@ -32,12 +35,31 @@ DIRS=(
 	"$SVN/minimicro-sysdisk/sys/lib"
 	"$SVN/soda/lib"
 	"$SVN/raylib-miniscript/assets/lib"
+	"$SVN/miniscript2/lib"
 )
-LABELS=(sysdisk soda raylib)
+LABELS=(sysdisk soda raylib miniscript2)
+
+# Copies to ignore, as label/filename: never compared, and never copied to or
+# from in interactive mode.
+#   miniscript2/matrixUtil.ms: command-line MiniScript lacks the intrinsic
+#   Matrix class that the other environments (all built on raylib-miniscript)
+#   have, so it needs its own, pure-MiniScript version.
+EXCLUDE=(
+	"miniscript2/matrixUtil.ms"
+)
 
 for d in "${DIRS[@]}"; do
 	[ -d "$d" ] || echo "warning: directory not found: $d" >&2
 done
+
+# isExcluded label filename: succeed if that copy is listed in EXCLUDE.
+isExcluded() {
+	local e
+	for e in "${EXCLUDE[@]}"; do
+		[ "$e" = "$1/$2" ] && return 0
+	done
+	return 1
+}
 
 mtime() { stat -f %m "$1"; }
 fmtTime() { date -r "$1" "+%Y-%m-%d %H:%M:%S"; }
@@ -96,9 +118,10 @@ names=$(for d in "${DIRS[@]}"; do
 done | sort -u)
 
 for name in $names; do
-	# Gather the locations (by index) that have this file.
+	# Gather the locations (by index) that have this file, minus exclusions.
 	present=()
 	for i in "${!DIRS[@]}"; do
+		isExcluded "${LABELS[$i]}" "$name" && continue
 		[ -f "${DIRS[$i]}/$name" ] && present+=("$i")
 	done
 	[ ${#present[@]} -lt 2 ] && continue
@@ -158,7 +181,7 @@ for name in $names; do
 			fi
 		fi
 		[ "$i" -eq "$newest" ] && note="$note  <-- newest"
-		printf "    %-8s [%s] %s  %s%s\n" "${LABELS[$i]}" \
+		printf "    %-11s [%s] %s  %s%s\n" "${LABELS[$i]}" \
 			"$(echo "${group[$i]}" | tr 123456789 ABCDEFGHI)" \
 			"$(fmtTime "$(mtime "$path")")" "$path" "$note"
 	done

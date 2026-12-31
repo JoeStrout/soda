@@ -3,9 +3,12 @@
 Build and packaging scripts.
 
 - **check-lib-sync.sh** — compare library modules that appear in more than
-  one of minimicro-sysdisk `sys/lib` (canonical), soda `lib`, and
-  raylib-miniscript `assets/lib`; report copies that differ, which is newest,
-  and a `bbdiff` command to compare them. Files in sync are listed first.
+  one of minimicro-sysdisk `sys/lib` (canonical), soda `lib`,
+  raylib-miniscript `assets/lib`, and miniscript2 `lib`; report
+  copies that differ, which is newest, and a `bbdiff` command to compare them.
+  Files in sync are listed first.
+  miniscript2's `matrixUtil.ms` is excluded: command-line MiniScript has no
+  intrinsic `Matrix` class, so it needs its own version.
 
 Planned:
 
