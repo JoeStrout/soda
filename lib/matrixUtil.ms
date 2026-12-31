@@ -913,8 +913,7 @@ runUnitTests = function
 	assertEqual Matrix.fromList([[1, 0]]).softmaxCrossEntropyGrad([[0.75, 0.25]]),
 	  [[0.25, -0.25]], "softmaxCrossEntropyGrad"
 
-	// convolution helpers (the edge modes are checked against numpy.pad and
-	// scipy in matrix_numpy_test.ms)
+	// convolution helpers (the edge modes match numpy.pad and scipy)
 	assertEqual Matrix.fromList([[1,2,3],[4,5,6]]).flipped, [[6,5,4],[3,2,1]], "flipped"
 	assertEqual Matrix.fromList([[1,2,3]]).flipped, [[3,2,1]], "flipped row"
 	fb = Matrix.fromList([[9,9,9,9],[9,1,2,9],[9,9,9,9]])

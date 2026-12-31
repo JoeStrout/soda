@@ -96,7 +96,7 @@ toGRFON = function(value, compact=false, indent=0, topLevel=true)
 	if @value isa funcRef then return "<function>"
 	if value == null then return "null"
 	if value isa number then return str(value)
-	if value isa string then return escape(value)
+	if value isa string then return _stringToGRFON(value)
 	if value isa list then return _listToGRFON(value, compact, indent, topLevel)
 	if value isa map then return _mapToGRFON(value, compact, indent, topLevel)
 end function
@@ -161,7 +161,9 @@ end function
 Parser._parseElement = function(asValue=false)
 	"Parse and return one element (value or collection) from the current position."
 	result = null
-	resultIsKeyedMap = false  // true only when result was built by the ":" branch
+	// While we have only one item, with no key or semicolon, result is that item
+	// itself (which may be a list or map!), rather than a collection of items.
+	resultIsLoneItem = false
 	while true
 		self._skipWhitespace
 		if self._p >= self._sourceLen then return result
@@ -182,50 +184,43 @@ Parser._parseElement = function(asValue=false)
 			tok = self._parseValue
 		end if
 		if asValue then return tok
-		if tok == null then return result
+		// (Note that tok may be null here, if there's a literal null in the data.)
 		next = ""
 		self._skipWhitespace
 		if self._p < self._sourceLen then next = self.source[self._p]
+		if resultIsLoneItem then
+			// Now that we have a second item, we need an actual collection.
+			result = [result]
+			resultIsLoneItem = false
+		end if
 		if next == ":" then			// key:value pair
 			self._p += 1		// skip colon
 			tok2 = self._parseElement(true)
 			if result == null then
 				result = {}
-				resultIsKeyedMap = true
 			else if result isa list then
 				result = {"_": result}
-				resultIsKeyedMap = true
 			end if
 			result[tok] = tok2
 			self._skipWhitespace
 			if self._p < self._sourceLen and self.source[self._p] == ";" then
 				self._p += 1
 			end if
-		else if next == ";" then	// new collection element
-			if result == null then
+		else						// unkeyed item
+			if result == null and next == ";" then
 				result = [tok]
-			else if result isa list then
-				result.push tok
-			else
-				result["_"].push tok
-			end if
-			self._p += 1		// skip semicolon
-		else
-			if result == null then
+			else if result == null then
 				result = tok
+				resultIsLoneItem = true
 			else if result isa list then
 				result.push tok
-			else if result isa map and resultIsKeyedMap then
+			else if result.hasIndex("_") then
 				// Mixed keyed+unkeyed collection: accumulate unkeyed items under "_"
-				if result.hasIndex("_") then
-					result["_"].push tok
-				else
-					result["_"] = [tok]
-				end if
+				result["_"].push tok
 			else
-				// result is a primitive or an unkeyed sub-collection — make a list
-				result = [result, tok]
+				result["_"] = [tok]
 			end if
+			if next == ";" then self._p += 1	// skip semicolon
 			if next == "" then return result
 		end if
 	end while
@@ -291,17 +286,32 @@ end function
 
 // Generating GRFON
 
+_stringToGRFON = function(s)
+	"Convert a string to GRFON, such that it will be read back as the same string."
+	// Any escape keeps a string from being read as null or a number.
+	if s == "null" then return "nu\ll"
+	result = escape(s)
+	// Note: this check for numbers must match the one in Parser._parseValue.
+	// We also escape a leading space, which would otherwise be skipped.
+	if s == "0" or val(s) != 0 or s[:1] == " " then result = "\" + result
+	return result
+end function
+
 _listToGRFON = function(lst, compact, indent, topLevel=false)
 	"Convert a list to GRFON."
+	// An empty string is only seen as an item if there is a semicolon both
+	// before and after it.  So if we have any of those, then use semicolons
+	// even when not in compact mode.
+	anyEmpty = lst.indexOf("") != null
 	if compact then
 		ws = "; "
 	else
-		ws = (_eol + "  "*(indent+1)*(not topLevel))
+		ws = ";" * anyEmpty + _eol + "  "*(indent+1)*(not topLevel)
 	end if
 	parts = []
 	if not topLevel then
 		parts.push "{"
-		if not compact then parts.push ws
+		if not compact then parts.push _eol + "  "*(indent+1)
 	end if
 	nextIndent = indent + (not topLevel)
 	first = true
@@ -309,6 +319,8 @@ _listToGRFON = function(lst, compact, indent, topLevel=false)
 		if first then first = false	else parts.push ws
 		parts.push toGRFON(item, compact, nextIndent, false)
 	end for
+	// With only one item, we need a semicolon to show that this is a list.
+	if lst.len == 1 or anyEmpty then parts.push ";"
 	if not topLevel then
 		if not compact then parts.push _eol + "  " * indent
 		parts.push "}"
@@ -330,11 +342,19 @@ _mapToGRFON = function(m, compact, indent, topLevel=false)
 	end if
 	nextIndent = indent + (not topLevel)
 	first = true
+	needSemicolon = false  // true when the last value was an empty string
 	for kv in m
-		if first then first = false	else parts.push ws
+		if first then
+			first = false
+		else
+			if needSemicolon and not compact then parts.push ";"
+			parts.push ws
+		end if
 		parts.push toGRFON(kv.key, true, nextIndent, false) +
 		": " + toGRFON(kv["value"], compact, nextIndent, false)
+		needSemicolon = (kv["value"] == "")
 	end for
+	if needSemicolon then parts.push ";"
 	if not topLevel then
 		if not compact then parts.push _eol + "  " * indent
 		parts.push "}"		
@@ -400,7 +420,7 @@ runUnitTests = function
 	assertEqual s.split(unescape("\n")).len, 3
 	d = [0, [1], [1,2]]
 	s = toGRFON(d)
-	assertEqual s, unescape("0\n{\n  1\n}\n{\n  1\n  2\n}")
+	assertEqual s, unescape("0\n{\n  1;\n}\n{\n  1\n  2\n}")
 	d = {"foo":[1, 2, 3], "bar":"baz"}
 	s = toGRFON(d, true)
 	//assertEqual s, "foo: {1; 2; 3}; bar: baz"
@@ -491,6 +511,59 @@ runUnitTests = function
 	assertEqual d.systems.len, 2
 	assertEqual d.systems[0].name, "Reactor"
 	assertEqual d.systems[1].name, "Doors"
+
+	// The same goes for a list of lists.
+	d = [[4, 3], [5, 6]]
+	assertEqual toGRFON(d), unescape("{\n  4\n  3\n}\n{\n  5\n  6\n}")
+	assertEqual parse(toGRFON(d)), d
+	assertEqual parse(toGRFON(d, true)), d
+	d = {"foo": [[4, 3], [5, 6], [7, 8]]}
+	assertEqual parse(toGRFON(d)), d
+	assertEqual parse(toGRFON(d, true)), d
+
+	// When a collection has both keyed and unkeyed values, and the first
+	// is an unkeyed sub-collection, that should stay intact too.
+	assertEqual parse(["{4; 3}", "foo: bar"]), {"_": [[4, 3]], "foo": "bar"}
+	assertEqual parse(["{a: 1}", "foo: bar"]), {"_": [{"a": 1}], "foo": "bar"}
+	assertEqual parse(["foo: bar", "42;", "61"]), {"foo": "bar", "_": [42, 61]}
+
+	// A null in a collection is an item like any other.  And the string "null"
+	// is not the same thing as null.
+	assertEqual parse("a; null; b"), ["a", null, "b"]
+	assertEqual parse(["a", "null", "b"]), ["a", null, "b"]
+	assertEqual parse(["null", "a"]), [null, "a"]
+	assertEqual parse(["null", "null"]), [null, null]
+	assertEqual parse(["null", "foo: bar"]), {"_": [null], "foo": "bar"}
+	assertEqual parse("null"), null
+	assertEqual parse(toGRFON("null")), "null"
+
+	// Escape strings that look like numbers, but not any others.
+	assertEqual toGRFON("10"), "\10"
+	assertEqual toGRFON("x10"), "x10"
+	assertEqual toGRFON("-x"), "-x"
+
+	// A trailing semicolon marks a list, even with only one item.
+	assertEqual parse("5;"), [5]
+	assertEqual parse("5"), 5
+	assertEqual toGRFON([5], true), "5;"
+	assertEqual toGRFON({"foo": [5]}, true), "foo: {5;}"
+
+	// Check that various lists survive a round trip, at top level and nested.
+	for lst in [[5], ["a"], [null], ["null"], [""], [{"a": 1}], [[5]], [[4, 3]], [[[5]]], [{}],
+	  ["a", null, "b"], [null, "a"], ["a", null], [null, null], ["null", "a"], [[null], null],
+	  [{"a": null}, {"null": 1}], [{"a": [1]}, {"a": [1, 2]}], ["http://foo"],
+	  // empty strings, in various positions:
+	  ["", "a"], ["a", "", "b"], ["a", ""], ["", ""], [{"a": 1}, "", [2, 3], ""],
+	  [{"a": ""}, {"a": "", "b": 1}, {"b": 1, "a": ""}, {"": 1}, {"": ""}, {"a": 1, "": ""}],
+	  // strings that look like numbers, or start with a space:
+	  ["10", 10], ["0", "007", "-5", "+5", ".5", "1e3", "42.000"], [{"10": "10"}, {10: 10}],
+	  ["10 apples", "3D", "2026-12-27", "10:30", "-", "-x", "inf", "nan", "infinity", "0x1F"],
+	  [" "], ["a", " ", "b"], [" 10", " x ", "x "], [{"a": " ", "b": 1}]]
+		for compact in [false, true]
+			assertEqual parse(toGRFON(lst, compact)), lst
+			assertEqual parse(toGRFON({"foo": lst, "bar": 1}, compact)), {"foo": lst, "bar": 1}
+		end for
+	end for
 
 	if errorCount == 0 then
 		print "All tests passed.  Fus Ro Dah!"
