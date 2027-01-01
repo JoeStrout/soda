@@ -144,9 +144,12 @@ PixelDisplay._flushPix = function
 	rl.rlUpdateTexture t.id, 0, 0, t.width, t.height, t.format, self._pixCache
 end function
 
-// Create a new PixelDisplay with the given size.
-PixelDisplay.Make = function(width=960, height=640, color="#00000000")
-	"Create a new PixelDisplay of the given size, filled with the given color."
+// Create a new PixelDisplay with the given size.  The default is the class's own
+// width and height: 960x640, unless the host has set them to suit its screen.
+PixelDisplay.Make = function(width=null, height=null, color="#00000000")
+	"Create a new PixelDisplay of the given size (default 960x640), filled with the given color."
+	if width == null then width = PixelDisplay.width
+	if height == null then height = PixelDisplay.height
 	result = new self
 	result.width = width
 	result.height = height
@@ -155,9 +158,12 @@ PixelDisplay.Make = function(width=960, height=640, color="#00000000")
 end function
 
 
-// Clear the display.  Optionally change the size and/or clear color.
-PixelDisplay.clear = function(color=null, width=960, height=640)
-	"Clear the display to the given color, optionally resizing it."
+// Clear the display.  Optionally change the size and/or clear color.  (The size
+// goes back to the default, as in Make, if not specified.)
+PixelDisplay.clear = function(color=null, width=null, height=null)
+	"Clear the display to the given color, optionally resizing it (default 960x640)."
+	if width == null then width = PixelDisplay.width
+	if height == null then height = PixelDisplay.height
 	// Everything is about to be overwritten (or resized), so don't flush.
 	self._pixCache = null
 	self._pixDirty = false
